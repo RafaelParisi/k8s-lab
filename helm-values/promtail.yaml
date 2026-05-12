@@ -1,0 +1,92 @@
+# =============================================================================
+# promtail.yaml — Values para Promtail (agente de coleta de logs)
+# =============================================================================
+# Promtail é o agente que coleta logs dos pods e os envia para o Loki.
+# Roda como DaemonSet — um pod em cada node do cluster.
+# Lê os logs dos containers diretamente do filesystem do node.
+# =============================================================================
+
+# Configuração do Promtail
+config:
+  # Endereço do Loki para envio dos logs
+  clients:
+    - url: http://loki.logging.svc.cluster.local:3100/loki/api/v1/push
+
+  # Configuração de scrape — define quais logs coletar e como processá-los
+  scrape_configs:
+    # Coleta logs de todos os pods do Kubernetes
+    - job_name: kubernetes-pods
+      pipeline_stages:
+        # Stage 1: Parseia o JSON do log do Docker/containerd
+        - cri: {}
+
+        # Stage 2: Extrai campos do log se for JSON
+        - json:
+            expressions:
+              level: level
+              msg: msg
+              trace_id: trace_id
+              span_id: span_id
+
+        # Stage 3: Adiciona labels baseados nos campos extraídos
+        - labels:
+            level:
+            trace_id:
+
+        # Stage 4: Filtra logs de debug em produção (desabilitado no lab)
+        # - match:
+        #     selector: '{level="debug"}'
+        #     action: drop
+
+      kubernetes_sd_configs:
+        - role: pod
+
+      relabel_configs:
+        # Usa o namespace como label
+        - source_labels: [__meta_kubernetes_namespace]
+          target_label: namespace
+
+        # Usa o nome do pod como label
+        - source_labels: [__meta_kubernetes_pod_name]
+          target_label: pod
+
+        # Usa o nome do container como label
+        - source_labels: [__meta_kubernetes_pod_container_name]
+          target_label: container
+
+        # Usa o nome da aplicação (label app) como label
+        - source_labels: [__meta_kubernetes_pod_label_app]
+          target_label: app
+
+        # Usa o nome do node como label
+        - source_labels: [__meta_kubernetes_pod_node_name]
+          target_label: node
+
+        # Caminho do arquivo de log
+        - source_labels: [__meta_kubernetes_pod_uid, __meta_kubernetes_pod_container_name]
+          target_label: __path__
+          separator: /
+          replacement: /var/log/pods/*$1/*.log
+
+        # Descarta pods sem nome de app definido (opcional)
+        # - source_labels: [__meta_kubernetes_pod_label_app]
+        #   action: keep
+        #   regex: .+
+
+# Recursos do DaemonSet
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 256Mi
+
+# Tolerations para rodar em todos os nodes (incluindo control plane)
+tolerations:
+  - key: node-role.kubernetes.io/master
+    operator: Exists
+    effect: NoSchedule
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule

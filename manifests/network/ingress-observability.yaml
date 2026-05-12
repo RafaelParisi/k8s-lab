@@ -1,0 +1,34 @@
+# =============================================================================
+# ingress-observability.yaml — Ingress para ferramentas de observability
+# =============================================================================
+# ATENÇÃO: Grafana, Prometheus e AlertManager NÃO estão aqui.
+# Os Ingresses deles são criados automaticamente pelo chart
+# kube-prometheus-stack via ingress.enabled=true em prometheus-stack.yaml.
+# Duplicar esses hosts causa erro no webhook de validação do NGINX.
+#
+# Este arquivo contém apenas serviços cujos charts não criam Ingress:
+# - Jaeger (o chart jaegertracing/jaeger não tem ingress nativo no allInOne)
+# =============================================================================
+
+---
+# Jaeger UI
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: jaeger-ingress
+  namespace: tracing
+  annotations:
+    kubernetes.io/ingress.class: nginx
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: jaeger.lab.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: jaeger-query
+                port:
+                  number: 16686

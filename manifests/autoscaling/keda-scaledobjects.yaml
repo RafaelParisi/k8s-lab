@@ -1,0 +1,168 @@
+# =============================================================================
+# keda-scaledobjects.yaml — ScaledObjects do KEDA
+# =============================================================================
+# Regra importante: cada Deployment pode ter apenas UM controlador de escala.
+# - Se usar ScaledObject do KEDA → não crie HPA manual para o mesmo Deployment
+# - O KEDA cria e gerencia o HPA internamente
+#
+# Workloads gerenciados aqui:
+#   worker-python → ScaledObject por fila RabbitMQ (scale-to-zero)
+#   api-node      → ScaledObject por RPS via Prometheus
+# =============================================================================
+
+---
+# TriggerAuthentication — credenciais RabbitMQ para o KEDA
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: rabbitmq-trigger-auth
+  namespace: apps
+spec:
+  secretTargetRef:
+    - parameter: host
+      name: keda-rabbitmq-secret
+      key: host
+
+---
+# Secret com a URL de conexão do RabbitMQ
+apiVersion: v1
+kind: Secret
+metadata:
+  name: keda-rabbitmq-secret
+  namespace: apps
+type: Opaque
+stringData:
+  host: "amqp://admin:admin123@rabbitmq.middleware.svc.cluster.local:5672/"
+
+---
+# ScaledObject — worker-python escala pela fila RabbitMQ
+# =============================================================================
+# Fila vazia  → 0 workers  (scale-to-zero)
+# 10 mensagens → 1 worker
+# 50 mensagens → 5 workers
+# 100+ msgs    → 10 workers (máximo)
+# =============================================================================
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker-python-rabbitmq-scaler
+  namespace: apps
+  labels:
+    app: worker-python
+spec:
+  scaleTargetRef:
+    name: worker-python
+  minReplicaCount: 0    # scale-to-zero quando fila vazia
+  maxReplicaCount: 10
+  cooldownPeriod: 60
+  pollingInterval: 5
+  triggers:
+    - type: rabbitmq
+      authenticationRef:
+        name: rabbitmq-trigger-auth
+      metadata:
+        queueName: tasks
+        protocol: amqp
+        # mode: QueueLength — escala pelo número absoluto de mensagens na fila
+        # Alternativa: mode: MessageRate — escala pela taxa de chegada (msgs/s)
+        mode: QueueLength
+        value: "10"           # 1 worker para cada 10 mensagens
+        activationValue: "1"  # sai do zero com pelo menos 1 mensagem
+
+---
+# ScaledObject — consumer-python escala pela mesma fila RabbitMQ
+# =============================================================================
+# O consumer usa polling (basic_get) — padrão diferente do worker.
+# Ambos consomem da mesma fila "tasks", demonstrando dois padrões
+# de consumo escalando juntos conforme a fila cresce.
+# =============================================================================
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: consumer-python-rabbitmq-scaler
+  namespace: apps
+  labels:
+    app: consumer-python
+spec:
+  scaleTargetRef:
+    name: consumer-python
+  minReplicaCount: 0    # scale-to-zero quando fila vazia
+  maxReplicaCount: 5    # menos réplicas que o worker (polling é menos eficiente)
+  cooldownPeriod: 60
+  pollingInterval: 5
+  triggers:
+    - type: rabbitmq
+      authenticationRef:
+        name: rabbitmq-trigger-auth
+      metadata:
+        queueName: tasks
+        protocol: amqp
+        mode: QueueLength
+        value: "20"           # 1 consumer para cada 20 mensagens (polling é mais lento)
+        activationValue: "1"
+
+---
+# ScaledObject — api-node escala por RPS (requisições por segundo)
+# =============================================================================
+# O HPA manual foi removido de api-node.yaml — este ScaledObject
+# cria e gerencia o HPA internamente via KEDA.
+# Escala quando RPS > 50 por réplica (medido pelo NGINX Ingress).
+# =============================================================================
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: api-node-rps-scaler
+  namespace: apps
+  labels:
+    app: api-node
+spec:
+  scaleTargetRef:
+    name: api-node
+  minReplicaCount: 2    # mínimo 2 para HA
+  maxReplicaCount: 20
+  pollingInterval: 15
+  cooldownPeriod: 300
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        query: |
+          sum(rate(nginx_ingress_controller_requests{ingress="api-node",namespace="apps"}[2m]))
+        threshold: "50"
+        activationThreshold: "10"
+
+---
+# ScaledJob — processamento batch (exemplo educativo, desabilitado)
+# ScaledJob cria Jobs ao invés de escalar Deployments.
+# Ideal para tarefas que devem ser processadas exatamente uma vez.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledJob
+metadata:
+  name: batch-processor
+  namespace: apps
+  annotations:
+    keda.sh/disabled: "true"   # desabilitado — remova para ativar
+spec:
+  jobTargetRef:
+    template:
+      spec:
+        containers:
+          - name: batch-processor
+            image: registry.localhost:5050/worker-python:latest
+            env:
+              - name: BATCH_MODE
+                value: "true"
+              - name: RABBITMQ_HOST
+                value: "rabbitmq.middleware.svc.cluster.local"
+        restartPolicy: Never
+  maxReplicaCount: 5
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  triggers:
+    - type: rabbitmq
+      authenticationRef:
+        name: rabbitmq-trigger-auth
+      metadata:
+        queueName: batch-tasks
+        protocol: amqp
+        value: "100"

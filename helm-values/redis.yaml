@@ -1,0 +1,44 @@
+# =============================================================================
+# redis.yaml — Values para Redis
+# =============================================================================
+# Usa o chart bitnami/redis mas sobrescreve a imagem para a oficial
+# do Docker Hub (redis), evitando o problema de imagens Bitnami removidas.
+# =============================================================================
+
+# Sobrescreve a imagem Bitnami pela imagem oficial do Docker Hub
+image:
+  registry: docker.io
+  repository: redis
+  tag: "7.2-alpine"         # Alpine = menor, mais rápida para lab
+  pullPolicy: IfNotPresent
+
+architecture: standalone
+
+auth:
+  enabled: true
+  password: "redis123"
+
+master:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+  persistence:
+    enabled: true
+    storageClass: local-storage
+    size: 2Gi
+
+  configuration: |
+    maxmemory 200mb
+    maxmemory-policy allkeys-lru
+    save 900 1
+    save 300 10
+    save 60 10000
+
+# Métricas — exporter também usa imagem Bitnami, desabilitamos
+metrics:
+  enabled: false

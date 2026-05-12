@@ -1,0 +1,26 @@
+# =============================================================================
+# otel-collector-servicemonitor.yaml
+# =============================================================================
+# Aplicado pelo install-observability.sh APÓS o Prometheus estar instalado.
+# O serviceMonitor está disabled no helm-values/otel-collector.yaml para
+# evitar o erro "no matches for kind ServiceMonitor" durante a instalação.
+# =============================================================================
+
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: otel-collector
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  namespaceSelector:
+    matchNames:
+      - monitoring
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: opentelemetry-collector
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s

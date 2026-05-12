@@ -1,0 +1,55 @@
+# =============================================================================
+# minio.yaml — Values para MinIO
+# =============================================================================
+# Usa o chart bitnami/minio mas sobrescreve a imagem para a oficial
+# do Docker Hub (minio/minio), evitando o problema de imagens Bitnami removidas.
+# =============================================================================
+
+# Sobrescreve a imagem Bitnami pela imagem oficial do MinIO
+image:
+  registry: docker.io
+  repository: minio/minio
+  tag: "latest"
+  pullPolicy: IfNotPresent
+
+# Imagem do cliente mc (MinIO Client) para jobs de inicialização
+clientImage:
+  registry: docker.io
+  repository: minio/mc
+  tag: "latest"
+  pullPolicy: IfNotPresent
+
+auth:
+  rootUser: "minioadmin"
+  rootPassword: "minio123"
+
+mode: standalone
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 1Gi
+
+persistence:
+  enabled: true
+  storageClass: local-storage
+  size: 10Gi
+
+defaultBuckets: "lab-bucket,backups,artifacts,logs"
+
+ingress:
+  enabled: true
+  ingressClassName: nginx
+  hostname: minio.lab.local
+
+apiIngress:
+  enabled: true
+  ingressClassName: nginx
+  hostname: minio-api.lab.local
+
+metrics:
+  serviceMonitor:
+    enabled: false

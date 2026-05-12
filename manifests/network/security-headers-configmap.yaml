@@ -1,0 +1,17 @@
+# =============================================================================
+# security-headers-configmap.yaml
+# =============================================================================
+# ConfigMap referenciado pela annotation nginx.ingress.kubernetes.io/custom-headers
+# no ingress-apps.yaml. Define headers de segurança HTTP sem usar
+# configuration-snippet (que é bloqueado por padrão no NGINX Ingress >= 1.9).
+# =============================================================================
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: security-headers
+  namespace: apps
+data:
+  X-Frame-Options: "SAMEORIGIN"
+  X-Content-Type-Options: "nosniff"
+  X-XSS-Protection: "1; mode=block"

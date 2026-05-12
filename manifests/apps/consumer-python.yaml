@@ -1,0 +1,180 @@
+# =============================================================================
+# consumer-python.yaml — Deployment do Consumer Python
+# =============================================================================
+# O consumer-python demonstra o padrão de polling (basic_get) ao invés
+# do padrão push (basic_consume) usado pelo worker-python.
+#
+# Diferenças em relação ao worker-python:
+# - Usa polling (basic_get) — puxa mensagens ativamente
+# - Porta de métricas: 8001 (worker usa 8000 — evita conflito no mesmo node)
+# - Não é gerenciado pelo KEDA — roda com réplica fixa para demonstrar
+#   a diferença entre os dois padrões de consumo
+# =============================================================================
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: consumer-python-config
+  namespace: apps
+  labels:
+    app: consumer-python
+data:
+  RABBITMQ_HOST: "rabbitmq.middleware.svc.cluster.local"
+  RABBITMQ_QUEUE: "tasks"
+  LOG_LEVEL: "INFO"
+  ENVIRONMENT: "lab"
+  SERVICE_NAME: "consumer-python"
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: consumer-python
+  namespace: apps
+  labels:
+    app: consumer-python
+    version: "1.0.0"
+    component: consumer
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: consumer-python
+
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+
+  template:
+    metadata:
+      labels:
+        app: consumer-python
+        version: "1.0.0"
+        component: consumer
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8001"
+        prometheus.io/path: "/metrics"
+
+    spec:
+      serviceAccountName: apps-service-account
+      terminationGracePeriodSeconds: 30
+
+      initContainers:
+        - name: wait-for-rabbitmq
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              until nc -z rabbitmq.middleware.svc.cluster.local 5672; do
+                echo "Aguardando RabbitMQ..."
+                sleep 3
+              done
+              echo "RabbitMQ disponível!"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
+
+      containers:
+        - name: consumer-python
+          image: registry.localhost:5050/consumer-python:latest
+          imagePullPolicy: Always
+
+          ports:
+            - name: metrics
+              containerPort: 8001
+              protocol: TCP
+
+          envFrom:
+            - configMapRef:
+                name: consumer-python-config
+
+          env:
+            - name: RABBITMQ_USER
+              valueFrom:
+                secretKeyRef:
+                  name: api-node-secrets
+                  key: RABBITMQ_USER
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: api-node-secrets
+                  key: RABBITMQ_PASSWORD
+            - name: K8S_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: K8S_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+
+          livenessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1001
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+
+      volumes:
+        - name: tmp
+          emptyDir: {}
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: consumer-python
+  namespace: apps
+  labels:
+    app: consumer-python
+spec:
+  type: ClusterIP
+  selector:
+    app: consumer-python
+  ports:
+    - name: metrics
+      port: 8001
+      targetPort: metrics
+      protocol: TCP

@@ -1,0 +1,116 @@
+# =============================================================================
+# kind-config.yaml — Configuração do cluster kind
+# =============================================================================
+# kind (Kubernetes IN Docker) cria clusters Kubernetes usando containers
+# Docker como nodes. Diferente do k3d/k3s, usa kubeadm e imagens oficiais
+# do Kubernetes, sendo mais fiel a um cluster real.
+#
+# Documentação: https://kind.sigs.k8s.io/docs/user/configuration/
+# =============================================================================
+
+apiVersion: kind.x-k8s.io/v1alpha4
+kind: Cluster
+
+# Nome do cluster — usado em todos os scripts
+# O contexto no kubeconfig será "kind-devops-lab"
+name: devops-lab
+
+# Nodes do cluster
+# kind usa um container Docker por node
+nodes:
+  # Control plane
+  - role: control-plane
+    # Imagem do node — define a versão do Kubernetes
+    # Veja versões disponíveis em: https://hub.docker.com/r/kindest/node/tags
+    image: kindest/node:v1.29.2
+
+    # kubeadmConfigPatches — configurações extras passadas ao kubeadm
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        nodeRegistration:
+          # Aumenta o limite de pods por node para labs
+          kubeletExtraArgs:
+            max-pods: "150"
+            # Habilita autenticação via webhook para o Prometheus coletar
+            # métricas do kubelet
+            authentication-token-webhook: "true"
+            authorization-mode: "Webhook"
+
+    # extraPortMappings — mapeia portas do container para o host
+    # Necessário para acessar o Ingress NGINX via localhost
+    extraPortMappings:
+      # HTTP — Ingress NGINX
+      - containerPort: 80
+        hostPort: 80
+        protocol: TCP
+      # HTTPS — Ingress NGINX com TLS
+      - containerPort: 443
+        hostPort: 443
+        protocol: TCP
+      # NodePort range — acesso direto a serviços se necessário
+      - containerPort: 30000
+        hostPort: 30000
+        protocol: TCP
+      - containerPort: 30001
+        hostPort: 30001
+        protocol: TCP
+
+    # Labels no node do control plane
+    labels:
+      ingress-ready: "true"
+
+  # Worker node 1
+  - role: worker
+    image: kindest/node:v1.29.2
+    kubeadmConfigPatches:
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            max-pods: "150"
+            authentication-token-webhook: "true"
+            authorization-mode: "Webhook"
+
+  # Worker node 2
+  - role: worker
+    image: kindest/node:v1.29.2
+    kubeadmConfigPatches:
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            max-pods: "150"
+            authentication-token-webhook: "true"
+            authorization-mode: "Webhook"
+
+# Configuração de rede do cluster
+networking:
+  # Desabilita o kube-proxy padrão (opcional — mantemos habilitado para simplicidade)
+  # kubeProxyMode: "none"
+
+  # CIDR dos pods
+  podSubnet: "10.244.0.0/16"
+  # CIDR dos services
+  serviceSubnet: "10.96.0.0/12"
+
+  # Desabilita o CNI padrão para usar um customizado (opcional)
+  # disableDefaultCNI: false
+
+# Configuração do registry local
+# ATENÇÃO: kind não tem registry embutido.
+# O registry é criado como um container Docker separado pelo script create-cluster.sh
+# e conectado à rede do kind via containerd config.
+# Veja: https://kind.sigs.k8s.io/docs/user/local-registry/
+containerdConfigPatches:
+  - |-
+    [plugins."io.containerd.grpc.v1.cri".registry]
+      [plugins."io.containerd.grpc.v1.cri".registry.mirrors]
+        [plugins."io.containerd.grpc.v1.cri".registry.mirrors."registry.localhost:5050"]
+          # Usa o hostname — o IP real é injetado pelo create-cluster.sh
+          # após o cluster ser criado e o registry conectado à rede kind.
+          # O script corrige este endpoint para http://<IP>:5000 automaticamente.
+          endpoint = ["http://registry.localhost:5050"]
+      [plugins."io.containerd.grpc.v1.cri".registry.configs]
+        [plugins."io.containerd.grpc.v1.cri".registry.configs."registry.localhost:5050".tls]
+          insecure_skip_verify = true

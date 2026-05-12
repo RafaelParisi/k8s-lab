@@ -1,0 +1,115 @@
+# =============================================================================
+# service-monitors.yaml — ServiceMonitors para o Prometheus
+# =============================================================================
+# ServiceMonitor é um CRD do Prometheus Operator que define como o Prometheus
+# deve fazer scrape de um conjunto de serviços.
+#
+# O Prometheus Operator monitora ServiceMonitors e configura o Prometheus
+# automaticamente — sem precisar editar o prometheus.yml manualmente.
+# =============================================================================
+
+---
+# ServiceMonitor para a API Node.js
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: api-node-monitor
+  namespace: apps
+  labels:
+    # Esta label é necessária para o Prometheus descobrir este ServiceMonitor
+    # Deve corresponder ao serviceMonitorSelector do Prometheus
+    release: kube-prometheus-stack
+    app: api-node
+spec:
+  # Seleciona os Services a monitorar
+  selector:
+    matchLabels:
+      app: api-node
+
+  # Namespaces onde buscar os Services
+  namespaceSelector:
+    matchNames:
+      - apps
+
+  # Configuração dos endpoints de métricas
+  endpoints:
+    - port: http          # Nome da porta no Service
+      path: /metrics      # Caminho das métricas
+      interval: 15s       # Frequência de scrape
+      scrapeTimeout: 10s  # Timeout do scrape
+
+      # Adiciona labels extras às métricas coletadas
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_name]
+          targetLabel: pod
+        - sourceLabels: [__meta_kubernetes_namespace]
+          targetLabel: namespace
+
+---
+# ServiceMonitor para o Worker Python
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: worker-python-monitor
+  namespace: apps
+  labels:
+    release: kube-prometheus-stack
+    app: worker-python
+spec:
+  selector:
+    matchLabels:
+      app: worker-python
+  namespaceSelector:
+    matchNames:
+      - apps
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s
+
+---
+# ServiceMonitor para o Producer Go
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: producer-go-monitor
+  namespace: apps
+  labels:
+    release: kube-prometheus-stack
+    app: producer-go
+spec:
+  selector:
+    matchLabels:
+      app: producer-go
+  namespaceSelector:
+    matchNames:
+      - apps
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+
+---
+# PodMonitor para pods sem Service (alternativa ao ServiceMonitor)
+# Útil para pods que não têm um Service associado
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: apps-pod-monitor
+  namespace: apps
+  labels:
+    release: kube-prometheus-stack
+spec:
+  # Seleciona pods com a annotation prometheus.io/scrape=true
+  selector:
+    matchExpressions:
+      - key: app
+        operator: Exists
+  namespaceSelector:
+    matchNames:
+      - apps
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s

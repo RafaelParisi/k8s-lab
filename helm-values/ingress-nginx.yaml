@@ -1,0 +1,80 @@
+# =============================================================================
+# ingress-nginx.yaml — Values para NGINX Ingress Controller (kind)
+# =============================================================================
+# No kind, não há LoadBalancer externo disponível por padrão.
+# O Ingress NGINX usa hostNetwork + hostPort no node control-plane,
+# que já tem as portas 80 e 443 mapeadas para o host via extraPortMappings
+# no kind-config.yaml.
+#
+# Referência oficial: https://kind.sigs.k8s.io/docs/user/ingress/
+# =============================================================================
+
+controller:
+  # No kind, o Ingress precisa rodar no node com label ingress-ready=true
+  # (o control-plane, que tem as portas mapeadas para o host)
+  nodeSelector:
+    ingress-ready: "true"
+
+  # Tolerations para rodar no control-plane (que tem taint por padrão)
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Equal
+      effect: NoSchedule
+    - key: node-role.kubernetes.io/master
+      operator: Equal
+      effect: NoSchedule
+
+  # hostNetwork: true — o pod usa a rede do host diretamente
+  # Isso permite que as portas 80/443 do host cheguem ao NGINX
+  hostNetwork: true
+
+  # Tipo NodePort — compatível com kind (sem LoadBalancer externo)
+  service:
+    type: NodePort
+
+  # hostPort — vincula as portas do container diretamente ao host
+  # Funciona em conjunto com extraPortMappings do kind-config.yaml
+  hostPort:
+    enabled: true
+    ports:
+      http: 80
+      https: 443
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+  # Configurações globais do NGINX
+  config:
+    # Logs de acesso em JSON para facilitar parsing no Loki
+    log-format-upstream: >
+      {"time": "$time_iso8601", "remote_addr": "$proxy_protocol_addr",
+       "x_forwarded_for": "$proxy_add_x_forwarded_for", "request_id": "$req_id",
+       "remote_user": "$remote_user", "bytes_sent": $bytes_sent,
+       "request_time": $request_time, "status": $status,
+       "vhost": "$host", "request_proto": "$server_protocol",
+       "path": "$uri", "request_query": "$args",
+       "request_length": $request_length, "duration": $request_time,
+       "method": "$request_method", "http_referrer": "$http_referer",
+       "http_user_agent": "$http_user_agent"}
+
+    proxy-body-size: "50m"
+    proxy-read-timeout: "60"
+    proxy-send-timeout: "60"
+
+  # Métricas para Prometheus
+  # IMPORTANTE: serviceMonitor.enabled=false aqui porque o CRD
+  # monitoring.coreos.com/v1 (ServiceMonitor) só existe após o
+  # Prometheus Stack ser instalado. O ServiceMonitor do NGINX é
+  # criado pelo install-observability.sh, depois do Prometheus.
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: false
+
+  # allowSnippetAnnotations: false (default seguro — não habilitar em produção)
+  # configuration-snippet foi removido dos Ingresses do lab.

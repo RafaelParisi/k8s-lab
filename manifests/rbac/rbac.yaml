@@ -1,0 +1,139 @@
+# =============================================================================
+# rbac.yaml — RBAC básico para o laboratório
+# =============================================================================
+# RBAC (Role-Based Access Control) controla quem pode fazer o quê no cluster.
+# Componentes:
+# - ServiceAccount: identidade de um processo/pod
+# - Role/ClusterRole: conjunto de permissões
+# - RoleBinding/ClusterRoleBinding: associa identidade a permissões
+# =============================================================================
+
+---
+# ServiceAccount para as aplicações no namespace apps
+# Cada aplicação deve ter sua própria ServiceAccount (princípio do menor privilégio)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: apps-service-account
+  namespace: apps
+  labels:
+    app.kubernetes.io/managed-by: lab
+
+---
+# Role para as aplicações — permissões mínimas necessárias
+# As apps precisam ler ConfigMaps e Secrets do próprio namespace
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: apps-role
+  namespace: apps
+rules:
+  # Permite ler ConfigMaps (configurações da aplicação)
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch"]
+  # Permite ler Secrets (credenciais)
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list"]
+  # Permite ler informações dos próprios pods (para health checks)
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+
+---
+# Associa a ServiceAccount à Role
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: apps-role-binding
+  namespace: apps
+subjects:
+  - kind: ServiceAccount
+    name: apps-service-account
+    namespace: apps
+roleRef:
+  kind: Role
+  name: apps-role
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# ClusterRole para o Prometheus — precisa ler métricas de todo o cluster
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: prometheus-scraper
+rules:
+  - apiGroups: [""]
+    resources:
+      - nodes
+      - nodes/proxy
+      - nodes/metrics
+      - services
+      - endpoints
+      - pods
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["extensions", "networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list", "watch"]
+  - nonResourceURLs: ["/metrics", "/metrics/cadvisor"]
+    verbs: ["get"]
+
+---
+# ServiceAccount para o Prometheus
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus
+  namespace: monitoring
+
+---
+# Associa o Prometheus ao ClusterRole
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: prometheus-scraper
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: prometheus-scraper
+subjects:
+  - kind: ServiceAccount
+    name: prometheus
+    namespace: monitoring
+
+---
+# ClusterRole para o KEDA — precisa gerenciar HPAs e ler métricas
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: keda-operator-role
+rules:
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["*"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets"]
+    verbs: ["get", "list", "watch", "patch", "update"]
+  - apiGroups: ["keda.sh"]
+    resources: ["scaledobjects", "scaledjobs", "triggerauthentications"]
+    verbs: ["*"]
+
+---
+# Role para desenvolvedores — acesso de leitura ao namespace apps
+# Útil para dar acesso a membros do time sem permissão de escrita
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: developer-readonly
+  namespace: apps
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "services", "configmaps"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["get", "list", "watch"]

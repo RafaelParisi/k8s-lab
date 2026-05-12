@@ -1,0 +1,261 @@
+# =============================================================================
+# prometheus-stack.yaml — Values para kube-prometheus-stack
+# =============================================================================
+# O kube-prometheus-stack é o chart mais completo para monitoramento K8s.
+# Inclui: Prometheus, Grafana, AlertManager, kube-state-metrics, node-exporter
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Prometheus
+# -----------------------------------------------------------------------------
+prometheus:
+  enabled: true
+
+  prometheusSpec:
+    # Retenção de dados — 15 dias é suficiente para lab
+    retention: 15d
+
+    # Tamanho máximo do storage
+    retentionSize: "10GB"
+
+    # Recursos do Prometheus
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        cpu: 1000m
+        memory: 2Gi
+
+    # Persistência dos dados do Prometheus
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-storage
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 10Gi
+
+    # Descoberta automática de ServiceMonitors em todos os namespaces
+    # Por padrão, o Prometheus só descobre ServiceMonitors no mesmo namespace
+    serviceMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorSelector: {}
+    serviceMonitorNamespaceSelector: {}
+
+    # Descoberta automática de PrometheusRules
+    ruleSelectorNilUsesHelmValues: false
+    ruleSelector: {}
+    ruleNamespaceSelector: {}
+
+    # Descoberta automática de PodMonitors
+    podMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelector: {}
+    podMonitorNamespaceSelector: {}
+
+    # Configurações adicionais de scrape
+    # Adiciona scrape do OpenTelemetry Collector
+    additionalScrapeConfigs:
+      - job_name: 'otel-collector'
+        static_configs:
+          - targets: ['otel-collector.monitoring.svc.cluster.local:8888']
+
+      - job_name: 'keda-metrics-apiserver'
+        static_configs:
+          - targets: ['keda-metrics-apiserver.keda.svc.cluster.local:9022']
+
+    # Habilita o endpoint de administração (útil para debug)
+    enableAdminAPI: true
+
+  # Ingress para o Prometheus
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    hosts:
+      - prometheus.lab.local
+    paths:
+      - /
+
+# -----------------------------------------------------------------------------
+# Grafana
+# -----------------------------------------------------------------------------
+grafana:
+  enabled: true
+
+  # Credenciais padrão do lab
+  adminPassword: "admin123"
+
+  # Recursos
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+  # Persistência
+  persistence:
+    enabled: true
+    storageClassName: local-storage
+    size: 5Gi
+
+  # Ingress
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    hosts:
+      - grafana.lab.local
+    paths:
+      - /
+
+  # Datasources pré-configurados
+  # Grafana vai conectar automaticamente ao Prometheus e Loki
+  additionalDataSources:
+    - name: Loki
+      type: loki
+      url: http://loki.logging.svc.cluster.local:3100
+      access: proxy
+      isDefault: false
+      jsonData:
+        maxLines: 1000
+
+    - name: Jaeger
+      type: jaeger
+      url: http://jaeger-query.tracing.svc.cluster.local:16686
+      access: proxy
+      isDefault: false
+
+  # Dashboards pré-instalados via sidecar
+  sidecar:
+    dashboards:
+      enabled: true
+      # Busca ConfigMaps com label grafana_dashboard=1 em todos os namespaces
+      searchNamespace: ALL
+      label: grafana_dashboard
+      labelValue: "1"
+    datasources:
+      enabled: true
+      searchNamespace: ALL
+
+  # Plugins adicionais
+  plugins:
+    - grafana-piechart-panel
+    - grafana-worldmap-panel
+    - grafana-clock-panel
+
+  # Configurações do Grafana
+  grafana.ini:
+    server:
+      root_url: http://grafana.lab.local
+    auth.anonymous:
+      enabled: true
+      org_role: Viewer
+    feature_toggles:
+      enable: traceqlEditor
+
+# -----------------------------------------------------------------------------
+# AlertManager
+# -----------------------------------------------------------------------------
+alertmanager:
+  enabled: true
+
+  alertmanagerSpec:
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi
+
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    hosts:
+      - alertmanager.lab.local
+    paths:
+      - /
+
+  # Configuração do AlertManager
+  config:
+    global:
+      resolve_timeout: 5m
+    route:
+      group_by: ['alertname', 'namespace']
+      group_wait: 10s
+      group_interval: 10s
+      repeat_interval: 1h
+      receiver: 'null'
+      routes:
+        - match:
+            severity: critical
+          receiver: 'null'
+    receivers:
+      - name: 'null'
+    inhibit_rules:
+      - source_match:
+          severity: 'critical'
+        target_match:
+          severity: 'warning'
+        equal: ['alertname', 'namespace']
+
+# -----------------------------------------------------------------------------
+# kube-state-metrics — Métricas de objetos Kubernetes
+# -----------------------------------------------------------------------------
+kube-state-metrics:
+  enabled: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+# -----------------------------------------------------------------------------
+# node-exporter — Métricas de hardware dos nodes
+# -----------------------------------------------------------------------------
+prometheus-node-exporter:
+  enabled: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+# -----------------------------------------------------------------------------
+# Regras de alerta padrão
+# -----------------------------------------------------------------------------
+defaultRules:
+  create: true
+  rules:
+    alertmanager: true
+    etcd: false        # Não exposto em clusters locais (kind/k3s)
+    configReloaders: true
+    general: true
+    k8s: true
+    kubeApiserverAvailability: true
+    kubeApiserverBurnrate: true
+    kubeApiserverHistogram: true
+    kubeApiserverSlos: true
+    kubeControllerManager: false  # Não exposto em clusters locais (kind/k3s)
+    kubelet: true
+    kubeProxy: false              # Não exposto em clusters locais (kind/k3s)
+    kubePrometheusGeneral: true
+    kubePrometheusNodeRecording: true
+    kubernetesApps: true
+    kubernetesResources: true
+    kubernetesStorage: true
+    kubernetesSystem: true
+    kubeSchedulerAlerting: false  # Não exposto em clusters locais (kind/k3s)
+    kubeSchedulerRecording: false
+    kubeStateMetrics: true
+    network: true
+    node: true
+    nodeExporterAlerting: true
+    nodeExporterRecording: true
+    prometheus: true
+    prometheusOperator: true

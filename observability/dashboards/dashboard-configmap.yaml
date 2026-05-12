@@ -1,0 +1,138 @@
+# =============================================================================
+# dashboard-configmap.yaml — ConfigMap com dashboards do Grafana
+# =============================================================================
+# O Grafana sidecar monitora ConfigMaps com a label grafana_dashboard=1
+# e importa os dashboards automaticamente.
+# =============================================================================
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api-node-dashboard
+  namespace: monitoring
+  labels:
+    # Esta label faz o Grafana importar este dashboard automaticamente
+    grafana_dashboard: "1"
+    app: grafana
+data:
+  # O nome do arquivo deve terminar em .json
+  api-node-dashboard.json: |
+    {
+      "title": "API Node.js — Lab Dashboard",
+      "uid": "api-node-lab",
+      "tags": ["api", "node", "lab"],
+      "refresh": "30s",
+      "time": { "from": "now-1h", "to": "now" },
+      "panels": [
+        {
+          "id": 1,
+          "title": "Requisições por Segundo",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+          "targets": [
+            {
+              "expr": "sum(rate(http_requests_total{namespace=\"apps\",app=\"api-node\"}[1m])) by (status_code)",
+              "legendFormat": "HTTP {{ status_code }}"
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "title": "Latência P95",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+          "targets": [
+            {
+              "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{namespace=\"apps\",app=\"api-node\"}[5m])) by (le))",
+              "legendFormat": "P95 Latency"
+            }
+          ]
+        },
+        {
+          "id": 3,
+          "title": "Pods Ativos (HPA)",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+          "targets": [
+            {
+              "expr": "kube_deployment_status_replicas_available{namespace=\"apps\",deployment=\"api-node\"}",
+              "legendFormat": "Réplicas Disponíveis"
+            },
+            {
+              "expr": "kube_horizontalpodautoscaler_status_desired_replicas{namespace=\"apps\",horizontalpodautoscaler=\"api-node-hpa\"}",
+              "legendFormat": "Réplicas Desejadas (HPA)"
+            }
+          ]
+        },
+        {
+          "id": 4,
+          "title": "Fila RabbitMQ + Workers KEDA",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+          "targets": [
+            {
+              "expr": "rabbitmq_queue_messages{queue=\"tasks\"}",
+              "legendFormat": "Mensagens na Fila"
+            },
+            {
+              "expr": "kube_deployment_status_replicas_available{namespace=\"apps\",deployment=\"worker-python\"}",
+              "legendFormat": "Workers Ativos"
+            }
+          ]
+        }
+      ]
+    }
+
+---
+# Dashboard de KEDA e Autoscaling
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keda-dashboard
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+data:
+  keda-dashboard.json: |
+    {
+      "title": "KEDA Autoscaling — Lab Dashboard",
+      "uid": "keda-lab",
+      "tags": ["keda", "autoscaling", "lab"],
+      "refresh": "15s",
+      "time": { "from": "now-30m", "to": "now" },
+      "panels": [
+        {
+          "id": 1,
+          "title": "ScaledObjects Status",
+          "type": "table",
+          "gridPos": { "h": 8, "w": 24, "x": 0, "y": 0 },
+          "targets": [
+            {
+              "expr": "keda_scaler_active",
+              "legendFormat": "{{ scaledObject }} - {{ scaler }}"
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "title": "Fila Tasks vs Workers",
+          "type": "timeseries",
+          "gridPos": { "h": 10, "w": 24, "x": 0, "y": 8 },
+          "targets": [
+            {
+              "expr": "rabbitmq_queue_messages{queue=\"tasks\"}",
+              "legendFormat": "Mensagens na Fila"
+            },
+            {
+              "expr": "kube_deployment_status_replicas_available{namespace=\"apps\",deployment=\"worker-python\"}",
+              "legendFormat": "Workers Ativos"
+            },
+            {
+              "expr": "kube_horizontalpodautoscaler_status_desired_replicas{namespace=\"apps\"}",
+              "legendFormat": "Réplicas Desejadas - {{ horizontalpodautoscaler }}"
+            }
+          ]
+        }
+      ]
+    }

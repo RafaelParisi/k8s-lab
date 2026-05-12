@@ -1,0 +1,31 @@
+# =============================================================================
+# local-storage.yaml — StorageClass para persistência local no kind
+# =============================================================================
+# O kind não inclui um storage provisioner por padrão.
+# O script create-cluster.sh instala o Local Path Provisioner do Rancher,
+# que cria PVs usando diretórios locais dentro dos containers dos nodes.
+#
+# O Local Path Provisioner é instalado no namespace "local-path-storage"
+# e cria uma StorageClass chamada "local-path" por padrão.
+# Este arquivo cria um alias "local-storage" marcado como default,
+# mantendo consistência com o restante dos manifests do lab.
+#
+# Referência: https://github.com/rancher/local-path-provisioner
+# =============================================================================
+
+---
+# StorageClass padrão para o laboratório
+# Usa o Local Path Provisioner instalado pelo create-cluster.sh
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: local-storage
+  annotations:
+    # Marca como StorageClass padrão — PVCs sem storageClassName usarão esta
+    storageclass.kubernetes.io/is-default-class: "true"
+# Mesmo provisionador usado pelo k3s/k3d — compatibilidade total
+provisioner: rancher.io/local-path
+# WaitForFirstConsumer: provisiona o volume apenas quando o pod for agendado,
+# garantindo que o volume seja criado no mesmo node que o pod
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Delete

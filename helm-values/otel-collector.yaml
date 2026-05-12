@@ -1,0 +1,220 @@
+# =============================================================================
+# otel-collector.yaml — Values para OpenTelemetry Collector
+# =============================================================================
+# O OTel Collector é um proxy/gateway para telemetria.
+# Recebe dados das aplicações e os encaminha para os backends corretos.
+#
+# Fluxo:
+# App (SDK OTel) → OTel Collector → Jaeger   (traces)
+#                                 → Prometheus (métricas)
+#                                 → Loki       (logs)
+#
+# BREAKING CHANGES do chart opentelemetry-collector:
+# >= 0.89.0 : image.repository é obrigatório (não tem mais default)
+# >= 0.121.0: imagens migraram do Docker Hub para GHCR
+#   Antes: otel/opentelemetry-collector-k8s
+#   Agora: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-k8s
+# =============================================================================
+
+# Modo de deployment — um pod centralizado que recebe telemetria de todas as apps
+mode: deployment
+
+# -----------------------------------------------------------------------------
+# IMAGEM — obrigatório a partir do chart 0.89.0
+# Usamos a distribuição "k8s" que inclui os componentes mais usados em K8s:
+# k8sattributes, prometheus, otlp, jaeger, loki, etc.
+# Referência: https://github.com/open-telemetry/opentelemetry-collector-releases
+# -----------------------------------------------------------------------------
+image:
+  # Distribuição "contrib" — inclui TODOS os componentes da comunidade:
+  # prometheus exporter, loki exporter, k8sattributes, jaeger, zipkin, etc.
+  # A distribuição "k8s" é mais leve mas não tem prometheus/loki exporters.
+  repository: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib
+
+# -----------------------------------------------------------------------------
+# CONFIGURAÇÃO DO COLLECTOR
+# -----------------------------------------------------------------------------
+config:
+  # RECEIVERS — como o collector recebe dados das aplicações
+  receivers:
+    # OTLP: protocolo padrão OpenTelemetry (gRPC e HTTP)
+    otlp:
+      protocols:
+        grpc:
+          endpoint: ${env:MY_POD_IP}:4317
+        http:
+          endpoint: ${env:MY_POD_IP}:4318
+
+    # Jaeger: compatibilidade com apps que ainda usam o SDK do Jaeger
+    jaeger:
+      protocols:
+        grpc:
+          endpoint: ${env:MY_POD_IP}:14250
+        thrift_http:
+          endpoint: ${env:MY_POD_IP}:14268
+
+    # Zipkin: compatibilidade com apps que usam Zipkin
+    zipkin:
+      endpoint: ${env:MY_POD_IP}:9411
+
+    # Prometheus: coleta métricas do próprio collector (auto-observabilidade)
+    # Porta 8888 = métricas internas do collector (telemetry do próprio processo)
+    prometheus:
+      config:
+        scrape_configs:
+          - job_name: otel-collector-internal
+            scrape_interval: 10s
+            static_configs:
+              - targets: ['${env:MY_POD_IP}:8888']
+
+  # PROCESSORS — enriquecimento e controle de fluxo
+  processors:
+    # Agrupa dados em lotes para eficiência de rede
+    batch:
+      timeout: 1s
+      send_batch_size: 1024
+
+    # Limita uso de memória — evita OOMKill
+    memory_limiter:
+      check_interval: 1s
+      limit_mib: 400
+      spike_limit_mib: 100
+
+    # Enriquece spans/métricas/logs com metadados do Kubernetes
+    # (namespace, pod name, deployment, node, etc.)
+    k8sattributes:
+      auth_type: serviceAccount
+      passthrough: false
+      extract:
+        metadata:
+          - k8s.namespace.name
+          - k8s.deployment.name
+          - k8s.pod.name
+          - k8s.pod.uid
+          - k8s.node.name
+          - k8s.container.name
+        labels:
+          - tag_name: app
+            key: app
+            from: pod
+          - tag_name: version
+            key: version
+            from: pod
+
+    # Adiciona atributo de ambiente em todos os dados
+    resource:
+      attributes:
+        - key: environment
+          value: lab
+          action: insert
+
+  # EXPORTERS — para onde enviar os dados processados
+  exporters:
+    # Traces → Jaeger (AllInOne)
+    otlp/jaeger:
+      endpoint: jaeger-collector.tracing.svc.cluster.local:4317
+      tls:
+        insecure: true
+
+    # Métricas → Prometheus (expõe endpoint para scrape pelo Prometheus externo)
+    # Porta 8889 — diferente da 8888 que é usada pelas métricas internas do collector
+    prometheus:
+      endpoint: ${env:MY_POD_IP}:8889
+
+    # Logs → Loki
+    otlphttp/loki:
+      endpoint: http://loki.logging.svc.cluster.local:3100/otlp
+      tls:
+        insecure: true
+
+    # Debug — útil para troubleshooting (imprime no stdout)
+    debug:
+      verbosity: basic
+
+  # EXTENSIONS — saúde e diagnóstico
+  extensions:
+    health_check:
+      endpoint: ${env:MY_POD_IP}:13133
+    pprof:
+      endpoint: ${env:MY_POD_IP}:1777
+    zpages:
+      endpoint: ${env:MY_POD_IP}:55679
+
+  # PIPELINES — conecta receivers → processors → exporters
+  service:
+    extensions: [health_check, pprof, zpages]
+    pipelines:
+      traces:
+        receivers:  [otlp, jaeger, zipkin]
+        processors: [memory_limiter, k8sattributes, resource, batch]
+        exporters:  [otlp/jaeger]
+
+      metrics:
+        receivers:  [otlp, prometheus]
+        processors: [memory_limiter, k8sattributes, resource, batch]
+        exporters:  [prometheus]
+
+      logs:
+        receivers:  [otlp]
+        processors: [memory_limiter, k8sattributes, resource, batch]
+        exporters:  [otlphttp/loki]
+
+# -----------------------------------------------------------------------------
+# RECURSOS
+# -----------------------------------------------------------------------------
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# -----------------------------------------------------------------------------
+# RBAC — necessário para o k8sattributes processor consultar a API do K8s
+# -----------------------------------------------------------------------------
+clusterRole:
+  create: true
+  rules:
+    - apiGroups: [""]
+      resources: ["pods", "namespaces", "nodes"]
+      verbs: ["get", "list", "watch"]
+    - apiGroups: ["apps"]
+      resources: ["replicasets"]
+      verbs: ["get", "list", "watch"]
+
+# -----------------------------------------------------------------------------
+# PORTS — apenas habilitamos/desabilitamos portas existentes no chart.
+# NÃO redeclarar portas que o chart já define — causa Duplicate value.
+#
+# Portas padrão do chart (todas já declaradas internamente):
+#   otlp          4317/TCP  — habilitada
+#   otlp-http     4318/TCP  — habilitada
+#   jaeger-compact 6831/UDP — habilitada
+#   jaeger-thrift 14268/TCP — habilitada  ← NÃO redeclarar aqui
+#   jaeger-grpc   14250/TCP — habilitada
+#   zipkin        9411/TCP  — habilitada
+#   metrics       8888/TCP  — DESABILITADA por padrão, habilitamos abaixo
+# -----------------------------------------------------------------------------
+ports:
+  # Habilita a porta de métricas internas do collector (telemetry do processo)
+  # Porta 8888 — já existe no chart, só precisamos habilitar
+  metrics:
+    enabled: true
+    containerPort: 8888
+    servicePort: 8888
+    protocol: TCP
+  # Porta do prometheus exporter — expõe métricas recebidas via OTLP
+  # Porta 8889 — nova, não existe no chart por padrão
+  prometheus-exp:
+    enabled: true
+    containerPort: 8889
+    servicePort: 8889
+    protocol: TCP
+
+# -----------------------------------------------------------------------------
+# ServiceMonitor — aplicado após o Prometheus estar instalado
+# (ver manifests/monitoring/otel-collector-servicemonitor.yaml)
+# -----------------------------------------------------------------------------
+serviceMonitor:
+  enabled: false

@@ -1,0 +1,34 @@
+# =============================================================================
+# ingress-nginx-servicemonitor.yaml — ServiceMonitor para o NGINX Ingress
+# =============================================================================
+# Este arquivo é aplicado pelo install-observability.sh, APÓS o Prometheus
+# Stack estar instalado (e seus CRDs disponíveis).
+#
+# Não pode ser incluído no helm-values/ingress-nginx.yaml porque o CRD
+# ServiceMonitor (monitoring.coreos.com/v1) só existe depois que o
+# kube-prometheus-stack for instalado.
+# =============================================================================
+
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: ingress-nginx-controller
+  namespace: ingress-nginx
+  labels:
+    # Label que o Prometheus usa para descobrir este ServiceMonitor
+    release: kube-prometheus-stack
+    app.kubernetes.io/name: ingress-nginx
+spec:
+  # Busca o Service do NGINX no namespace ingress-nginx
+  namespaceSelector:
+    matchNames:
+      - ingress-nginx
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ingress-nginx
+      app.kubernetes.io/component: controller
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s

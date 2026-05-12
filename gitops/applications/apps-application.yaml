@@ -1,0 +1,149 @@
+# =============================================================================
+# apps-application.yaml — ArgoCD Application para as apps de teste
+# =============================================================================
+# Uma Application do ArgoCD define:
+# - Onde está o código (source): repositório Git
+# - Para onde deployar (destination): cluster e namespace
+# - Como sincronizar: automático ou manual
+#
+# O ArgoCD monitora o repositório Git e aplica as mudanças automaticamente.
+# Isso é o princípio do GitOps: o Git é a fonte da verdade.
+# =============================================================================
+
+---
+# Application para as apps de teste
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lab-apps
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: lab-apps
+    environment: lab
+  # Finalizer garante que o ArgoCD limpe os recursos ao deletar a Application
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  # Projeto ArgoCD (controla permissões)
+  project: default
+
+  # Fonte — onde estão os manifests
+  source:
+    # URL do repositório Git
+    # Para o lab local, pode usar um repositório local ou GitHub
+    repoURL: https://github.com/seu-usuario/devops-lab
+    # Branch ou tag
+    targetRevision: HEAD
+    # Caminho dentro do repositório
+    path: manifests/apps
+
+  # Destino — onde deployar
+  destination:
+    # URL do cluster (in-cluster = cluster onde o ArgoCD está rodando)
+    server: https://kubernetes.default.svc
+    namespace: apps
+
+  # Política de sincronização
+  syncPolicy:
+    # Sincronização automática — aplica mudanças do Git automaticamente
+    automated:
+      # Prune: deleta recursos que foram removidos do Git
+      prune: true
+      # Self-heal: reverte mudanças manuais no cluster
+      selfHeal: true
+      # Permite criar namespaces automaticamente
+      allowEmpty: false
+
+    # Opções de sincronização
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+
+    # Retry em caso de falha
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+
+  # Configurações de health check
+  # O ArgoCD verifica se os recursos estão saudáveis após o sync
+  ignoreDifferences:
+    # Ignora diferenças em campos gerenciados pelo cluster
+    - group: apps
+      kind: Deployment
+      jsonPointers:
+        - /spec/replicas  # Ignora mudanças de réplicas (gerenciado pelo HPA)
+
+---
+# Application para o middleware
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lab-middleware
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/seu-usuario/devops-lab
+    targetRevision: HEAD
+    path: manifests/middleware
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: middleware
+  syncPolicy:
+    automated:
+      prune: false  # Não deleta middleware automaticamente (dados!)
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+
+---
+# Application para autoscaling (KEDA ScaledObjects)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lab-autoscaling
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/seu-usuario/devops-lab
+    targetRevision: HEAD
+    path: manifests/autoscaling
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: apps
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+
+---
+# Application para monitoramento (ServiceMonitors, PrometheusRules)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lab-monitoring
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/seu-usuario/devops-lab
+    targetRevision: HEAD
+    path: manifests/monitoring
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: apps
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

@@ -1,0 +1,96 @@
+# =============================================================================
+# namespaces.yaml — Namespaces organizados do laboratório
+# =============================================================================
+# Organizar recursos em namespaces é uma boa prática que permite:
+# - Isolamento de recursos
+# - Aplicação de políticas por namespace
+# - Quotas de recursos por equipe/ambiente
+# - RBAC granular
+# =============================================================================
+
+---
+# Namespace para ferramentas de monitoramento
+# Contém: Prometheus, Grafana, AlertManager, kube-state-metrics, node-exporter
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    name: monitoring
+    # Esta label é necessária para o Prometheus descobrir ServiceMonitors
+    prometheus: "true"
+    # Permite que o Grafana acesse recursos deste namespace
+    grafana: "true"
+
+---
+# Namespace para logs centralizados
+# Contém: Loki, Promtail
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: logging
+  labels:
+    name: logging
+
+---
+# Namespace para distributed tracing
+# Contém: Jaeger, OpenTelemetry Collector
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tracing
+  labels:
+    name: tracing
+
+---
+# Namespace para GitOps
+# Contém: ArgoCD
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: argocd
+  labels:
+    name: argocd
+
+---
+# Namespace para middleware/infraestrutura de dados
+# Contém: PostgreSQL, Redis, RabbitMQ, MinIO
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: middleware
+  labels:
+    name: middleware
+    # Label para ServiceMonitor descobrir serviços neste namespace
+    monitoring: "true"
+
+---
+# Namespace para aplicações de teste
+# Contém: api-node, worker-python, producer-go, consumer-python
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: apps
+  labels:
+    name: apps
+    monitoring: "true"
+    # Habilita injeção automática do sidecar do OpenTelemetry (se configurado)
+    instrumentation.opentelemetry.io/inject-nodejs: "true"
+
+---
+# Namespace para KEDA (autoscaling)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: keda
+  labels:
+    name: keda
+
+---
+# Namespace para testes de carga e chaos
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: load-testing
+  labels:
+    name: load-testing

@@ -1,0 +1,44 @@
+# =============================================================================
+# cluster-issuer.yaml — ClusterIssuer self-signed para o lab
+# =============================================================================
+# Em produção, use Let's Encrypt ou um CA corporativo.
+# Para o lab, um certificado self-signed é suficiente.
+# =============================================================================
+
+---
+# Issuer self-signed — cria certificados assinados por si mesmo
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: selfsigned-issuer
+spec:
+  selfSigned: {}
+
+---
+# CA Certificate — cria uma CA local para o lab
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: lab-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: lab-ca
+  secretName: lab-ca-secret
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: selfsigned-issuer
+    kind: ClusterIssuer
+    group: cert-manager.io
+
+---
+# ClusterIssuer que usa a CA local
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: lab-ca-issuer
+spec:
+  ca:
+    secretName: lab-ca-secret

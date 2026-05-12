@@ -1,0 +1,85 @@
+# =============================================================================
+# argocd.yaml — Values para ArgoCD
+# =============================================================================
+
+global:
+  # Domínio base do ArgoCD
+  domain: argocd.lab.local
+
+# Servidor ArgoCD
+server:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+  # Ingress
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    hostname: argocd.lab.local
+    # Desabilita TLS para simplificar o lab
+    tls: false
+    annotations:
+      nginx.ingress.kubernetes.io/ssl-passthrough: "false"
+      nginx.ingress.kubernetes.io/backend-protocol: "HTTP"
+
+  # Configurações extras
+  extraArgs:
+    - --insecure  # Desabilita TLS no servidor (usamos TLS no Ingress)
+
+# Application Controller
+controller:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+
+# Repo Server
+repoServer:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+# Redis (usado internamente pelo ArgoCD)
+redis:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+# Configurações do ArgoCD
+configs:
+  params:
+    # Desabilita TLS no servidor (usamos Ingress)
+    server.insecure: true
+
+  # Repositórios configurados
+  repositories:
+    # Repositório local (para o lab)
+    lab-local:
+      url: https://github.com/seu-usuario/devops-lab
+      name: lab-local
+      type: git
+
+  # Configurações de RBAC do ArgoCD
+  rbac:
+    policy.default: role:readonly
+    policy.csv: |
+      p, role:admin, applications, *, */*, allow
+      p, role:admin, clusters, get, *, allow
+      p, role:admin, repositories, *, *, allow
+      g, admin, role:admin

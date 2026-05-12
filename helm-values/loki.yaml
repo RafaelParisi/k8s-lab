@@ -1,0 +1,128 @@
+# =============================================================================
+# loki.yaml — Values para Loki (sistema de logs)
+# =============================================================================
+# Modo SingleBinary: todos os componentes rodam em um único pod.
+# Ideal para labs — em produção use modo distribuído.
+#
+# IMPORTANTE: O chart grafana/loki >= 6.x habilita Memcached por padrão
+# (chunksCache e resultsCache). Para um lab leve, desabilitamos tudo isso
+# explicitamente abaixo.
+# =============================================================================
+
+deploymentMode: SingleBinary
+
+loki:
+  auth_enabled: false
+
+  server:
+    http_listen_port: 3100
+    grpc_listen_port: 9095
+
+  # Armazenamento em filesystem local
+  storage:
+    type: filesystem
+
+  schemaConfig:
+    configs:
+      - from: "2024-01-01"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index:
+          prefix: loki_index_
+          period: 24h
+
+  limits_config:
+    retention_period: 168h
+    max_streams_per_user: 10000
+    max_entries_limit_per_query: 50000
+    allow_structured_metadata: false
+
+  compactor:
+    working_directory: /var/loki/compactor
+    retention_enabled: true
+    delete_request_store: filesystem
+    retention_delete_delay: 2h
+    compaction_interval: 10m
+
+  commonConfig:
+    path_prefix: /var/loki
+    replication_factor: 1
+
+  storage_config:
+    tsdb_shipper:
+      active_index_directory: /var/loki/tsdb-index
+      cache_location: /var/loki/tsdb-cache
+    filesystem:
+      directory: /var/loki/chunks
+
+  # Desabilita o cache em memória do querier
+  # Sem isso o chart cria StatefulSets de Memcached desnecessários
+  query_range:
+    cache_results: false
+
+  chunk_store_config:
+    chunk_cache_config:
+      embedded_cache:
+        enabled: true   # cache em memória dentro do próprio processo
+        max_size_mb: 100
+
+# =============================================================================
+# SingleBinary
+# =============================================================================
+singleBinary:
+  replicas: 1
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+
+  persistence:
+    enabled: true
+    storageClass: local-storage
+    size: 10Gi
+
+# =============================================================================
+# Desabilitar TODOS os caches externos (Memcached)
+# Estes são habilitados por padrão no chart >= 6.x e causam pods Pending
+# desnecessários em ambientes de lab com recursos limitados.
+# =============================================================================
+chunksCache:
+  enabled: false
+
+resultsCache:
+  enabled: false
+
+# =============================================================================
+# Desabilitar componentes do modo distribuído
+# =============================================================================
+read:
+  replicas: 0
+write:
+  replicas: 0
+backend:
+  replicas: 0
+
+gateway:
+  enabled: false
+
+minio:
+  enabled: false
+
+# =============================================================================
+# Desabilitar self-monitoring
+# (tenta instalar Grafana Agent Operator que não está no cluster)
+# =============================================================================
+monitoring:
+  selfMonitoring:
+    enabled: false
+    grafanaAgent:
+      installOperator: false
+  lokiCanary:
+    enabled: false
+  rules:
+    alerting: false

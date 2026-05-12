@@ -1,0 +1,67 @@
+# =============================================================================
+# resource-quotas.yaml — ResourceQuotas e LimitRanges
+# =============================================================================
+# ResourceQuota: limita o total de recursos que um namespace pode usar
+# LimitRange: define defaults e limites para containers individuais
+#
+# Boas práticas:
+# - Sempre defina ResourceQuotas em namespaces de produção
+# - LimitRange garante que pods sem limits definidos tenham um default
+# =============================================================================
+
+---
+# ResourceQuota para o namespace apps
+# Limita o total de recursos que todas as apps juntas podem usar
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: apps-quota
+  namespace: apps
+spec:
+  hard:
+    # Limites de CPU e memória totais
+    requests.cpu: "4"        # Total de CPU requests: 4 cores
+    requests.memory: 4Gi     # Total de memory requests: 4GB
+    limits.cpu: "8"          # Total de CPU limits: 8 cores
+    limits.memory: 8Gi       # Total de memory limits: 8GB
+
+    # Limites de objetos
+    pods: "50"               # Máximo de 50 pods
+    services: "20"           # Máximo de 20 services
+    persistentvolumeclaims: "10"  # Máximo de 10 PVCs
+    secrets: "30"            # Máximo de 30 secrets
+    configmaps: "30"         # Máximo de 30 configmaps
+
+---
+# LimitRange para o namespace apps
+# Define valores padrão para containers que não especificam resources
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: apps-limit-range
+  namespace: apps
+spec:
+  limits:
+    # Limites para containers
+    - type: Container
+      # Valores padrão se não especificados
+      default:
+        cpu: 200m
+        memory: 256Mi
+      defaultRequest:
+        cpu: 50m
+        memory: 64Mi
+      # Limites máximos e mínimos permitidos
+      max:
+        cpu: "2"
+        memory: 2Gi
+      min:
+        cpu: 10m
+        memory: 16Mi
+
+    # Limites para PVCs
+    - type: PersistentVolumeClaim
+      max:
+        storage: 20Gi
+      min:
+        storage: 1Gi

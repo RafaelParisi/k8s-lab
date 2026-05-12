@@ -1,0 +1,46 @@
+# =============================================================================
+# ingress-apps.yaml — Ingress para as aplicações
+# =============================================================================
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: api-node-ingress
+  namespace: apps
+  labels:
+    app: api-node
+  annotations:
+    kubernetes.io/ingress.class: nginx
+
+    # Rate limiting
+    nginx.ingress.kubernetes.io/limit-rps: "100"
+    nginx.ingress.kubernetes.io/limit-connections: "20"
+
+    # Timeouts
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "60"
+
+    # CORS
+    nginx.ingress.kubernetes.io/enable-cors: "true"
+    nginx.ingress.kubernetes.io/cors-allow-origin: "*"
+    nginx.ingress.kubernetes.io/cors-allow-methods: "GET, POST, PUT, DELETE, OPTIONS"
+
+    # Headers de segurança via annotation nativa (não usa configuration-snippet)
+    # configuration-snippet foi removido — rejeitado pelo webhook do NGINX Ingress
+    # v1.9+ com allow-snippet-annotations=false (default de segurança)
+    nginx.ingress.kubernetes.io/custom-headers: "apps/security-headers"
+
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: api.lab.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api-node
+                port:
+                  name: http

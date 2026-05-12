@@ -1,0 +1,71 @@
+# =============================================================================
+# jaeger.yaml — Values para Jaeger (distributed tracing)
+# =============================================================================
+# Jaeger coleta, armazena e visualiza traces distribuídos.
+# Um trace representa o caminho de uma requisição através dos microserviços.
+# Cada trace é composto por spans (operações individuais).
+# =============================================================================
+
+# Estratégia de deployment
+# allInOne: tudo em um pod (ideal para lab)
+# production: componentes separados (collector, query, storage)
+provisionDataStore:
+  cassandra: false
+  elasticsearch: false
+  kafka: false
+
+# Usar AllInOne para lab (mais simples)
+allInOne:
+  enabled: true
+
+  # Imagem do Jaeger
+  image:
+    tag: "1.52"
+
+  # Recursos
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+
+  # Configurações do Jaeger
+  extraEnv:
+    # Armazenamento em memória para lab (não persiste após restart)
+    # Para persistência, use Elasticsearch ou Cassandra
+    - name: SPAN_STORAGE_TYPE
+      value: memory
+    # Máximo de traces em memória
+    - name: MEMORY_MAX_TRACES
+      value: "50000"
+    # Habilita o collector OTLP (OpenTelemetry Protocol)
+    - name: COLLECTOR_OTLP_ENABLED
+      value: "true"
+
+  # Ingress para a UI do Jaeger
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    hosts:
+      - jaeger.lab.local
+
+# Desabilitar componentes separados (usamos allInOne)
+collector:
+  enabled: false
+query:
+  enabled: false
+agent:
+  enabled: false
+
+# Portas expostas pelo Jaeger AllInOne:
+# 5775/UDP  - Zipkin compact thrift
+# 6831/UDP  - Jaeger compact thrift (agente)
+# 6832/UDP  - Jaeger binary thrift (agente)
+# 5778      - Configuração do agente
+# 16686     - UI do Jaeger
+# 14268     - Collector HTTP
+# 14250     - Collector gRPC
+# 4317      - OTLP gRPC
+# 4318      - OTLP HTTP

@@ -1,0 +1,87 @@
+# =============================================================================
+# network-policies.yaml — NetworkPolicies para segmentação de rede
+# =============================================================================
+# NetworkPolicies controlam o tráfego de rede entre pods.
+# Por padrão, todos os pods podem se comunicar com todos.
+# NetworkPolicies permitem restringir isso.
+#
+# IMPORTANTE: NetworkPolicies são aditivas — você precisa de uma política
+# que permita o tráfego desejado, não apenas bloquear o indesejado.
+# =============================================================================
+
+---
+# Política padrão: nega todo tráfego de entrada no namespace apps
+# Depois, políticas específicas permitem o tráfego necessário
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: apps
+  annotations:
+    description: "Nega todo tráfego de entrada por padrão"
+spec:
+  podSelector: {}  # Aplica a todos os pods
+  policyTypes:
+    - Ingress
+
+---
+# Permite tráfego do NGINX Ingress para a API
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-api
+  namespace: apps
+spec:
+  podSelector:
+    matchLabels:
+      app: api-node
+  policyTypes:
+    - Ingress
+  ingress:
+    # Permite tráfego do namespace ingress-nginx
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - port: 3000
+          protocol: TCP
+
+---
+# Permite tráfego do Prometheus para coletar métricas
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-scrape
+  namespace: apps
+spec:
+  podSelector: {}  # Todos os pods
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - port: 3000  # api-node metrics
+          protocol: TCP
+        - port: 8000  # worker-python metrics
+          protocol: TCP
+        - port: 8080  # producer-go metrics
+          protocol: TCP
+
+---
+# Permite comunicação interna entre pods do namespace apps
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-intra-namespace
+  namespace: apps
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}  # Qualquer pod no mesmo namespace

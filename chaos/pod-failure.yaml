@@ -1,0 +1,121 @@
+# =============================================================================
+# pod-failure.yaml — Experimentos de Chaos Engineering
+# =============================================================================
+# Estes YAMLs demonstram como criar falhas controladas no Kubernetes.
+# Para chaos engineering avançado, use Chaos Mesh ou LitmusChaos.
+# =============================================================================
+
+---
+# Job que mata pods aleatoriamente (simula Chaos Monkey)
+# Inspirado no Netflix Chaos Monkey
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: chaos-monkey
+  namespace: apps
+  labels:
+    app: chaos-monkey
+    chaos: "true"
+spec:
+  # Não reinicia automaticamente
+  backoffLimit: 0
+  template:
+    spec:
+      serviceAccountName: chaos-service-account
+      restartPolicy: Never
+      containers:
+        - name: chaos-monkey
+          image: bitnami/kubectl:latest
+          command:
+            - /bin/sh
+            - -c
+            - |
+              echo "🐒 Chaos Monkey iniciado!"
+              echo "Matando um pod aleatório no namespace apps..."
+
+              # Pega um pod aleatório
+              POD=$(kubectl get pods -n apps \
+                --field-selector=status.phase=Running \
+                -o jsonpath='{.items[*].metadata.name}' | \
+                tr ' ' '\n' | shuf | head -1)
+
+              if [ -z "$POD" ]; then
+                echo "Nenhum pod encontrado!"
+                exit 1
+              fi
+
+              echo "Deletando pod: $POD"
+              kubectl delete pod "$POD" -n apps --grace-period=0 --force
+
+              echo "Pod deletado! O Kubernetes deve recriar em segundos."
+              echo "Verifique: kubectl get pods -n apps"
+
+---
+# ServiceAccount para o Chaos Monkey
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: chaos-service-account
+  namespace: apps
+
+---
+# Role para o Chaos Monkey deletar pods
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: chaos-role
+  namespace: apps
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "delete"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: chaos-role-binding
+  namespace: apps
+subjects:
+  - kind: ServiceAccount
+    name: chaos-service-account
+    namespace: apps
+roleRef:
+  kind: Role
+  name: chaos-role
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# CronJob que executa o Chaos Monkey periodicamente
+# Desabilitado por padrão (suspend: true)
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chaos-monkey-cron
+  namespace: apps
+  labels:
+    app: chaos-monkey
+spec:
+  # Executa a cada hora
+  schedule: "0 * * * *"
+  # Desabilitado por padrão — mude para false para habilitar
+  suspend: true
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          serviceAccountName: chaos-service-account
+          restartPolicy: Never
+          containers:
+            - name: chaos-monkey
+              image: bitnami/kubectl:latest
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  POD=$(kubectl get pods -n apps \
+                    --field-selector=status.phase=Running \
+                    -o jsonpath='{.items[*].metadata.name}' | \
+                    tr ' ' '\n' | shuf | head -1)
+                  [ -n "$POD" ] && kubectl delete pod "$POD" -n apps --grace-period=0 --force

@@ -1,0 +1,215 @@
+# =============================================================================
+# worker-python.yaml — Deployment do Worker Python
+# =============================================================================
+# O worker é escalado pelo KEDA baseado no tamanho da fila RabbitMQ.
+# Quando a fila cresce, o KEDA adiciona mais workers automaticamente.
+# =============================================================================
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: worker-python-config
+  namespace: apps
+  labels:
+    app: worker-python
+data:
+  RABBITMQ_HOST: "rabbitmq.middleware.svc.cluster.local"
+  RABBITMQ_QUEUE: "tasks"
+  POSTGRES_HOST: "postgresql.middleware.svc.cluster.local"
+  POSTGRES_DB: "labdb"
+  POSTGRES_USER: "labuser"
+  LOG_LEVEL: "info"
+  ENVIRONMENT: "lab"
+  SERVICE_NAME: "worker-python"
+  # Tempo de processamento simulado por mensagem (segundos)
+  PROCESSING_TIME_SECONDS: "0.5"
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector.monitoring.svc.cluster.local:4318"
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker-python
+  namespace: apps
+  labels:
+    app: worker-python
+    version: "1.0.0"
+    component: worker
+spec:
+  # Começa com 1 réplica — o KEDA vai escalar conforme necessário
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: worker-python
+
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+
+  template:
+    metadata:
+      labels:
+        app: worker-python
+        version: "1.0.0"
+        component: worker
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+
+    spec:
+      serviceAccountName: apps-service-account
+      terminationGracePeriodSeconds: 60  # Workers precisam de mais tempo para finalizar
+
+      # Anti-afinidade — distribui workers entre nodes
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 50
+              podAffinityTerm:
+                labelSelector:
+                  matchExpressions:
+                    - key: app
+                      operator: In
+                      values:
+                        - worker-python
+                topologyKey: kubernetes.io/hostname
+
+      initContainers:
+        - name: wait-for-rabbitmq
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              until nc -z rabbitmq.middleware.svc.cluster.local 5672; do
+                echo "Aguardando RabbitMQ..."
+                sleep 3
+              done
+              echo "RabbitMQ disponível!"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
+
+      containers:
+        - name: worker-python
+          image: registry.localhost:5050/worker-python:latest
+          imagePullPolicy: Always
+
+          ports:
+            - name: metrics
+              containerPort: 8000
+              protocol: TCP
+
+          envFrom:
+            - configMapRef:
+                name: worker-python-config
+
+          env:
+            - name: RABBITMQ_USER
+              valueFrom:
+                secretKeyRef:
+                  name: api-node-secrets
+                  key: RABBITMQ_USER
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: api-node-secrets
+                  key: RABBITMQ_PASSWORD
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: api-node-secrets
+                  key: POSTGRES_PASSWORD
+            - name: K8S_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: K8S_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+
+          livenessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1001
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+
+      volumes:
+        - name: tmp
+          emptyDir: {}
+
+---
+# Service para expor as métricas do worker
+apiVersion: v1
+kind: Service
+metadata:
+  name: worker-python
+  namespace: apps
+  labels:
+    app: worker-python
+spec:
+  type: ClusterIP
+  selector:
+    app: worker-python
+  ports:
+    - name: metrics
+      port: 8000
+      targetPort: metrics
+      protocol: TCP
+
+---
+# PodDisruptionBudget para o worker
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: worker-python-pdb
+  namespace: apps
+spec:
+  # Permite que todos os workers sejam removidos (para scale-to-zero com KEDA)
+  minAvailable: 0
+  selector:
+    matchLabels:
+      app: worker-python

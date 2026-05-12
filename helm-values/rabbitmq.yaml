@@ -1,0 +1,76 @@
+# =============================================================================
+# rabbitmq.yaml — Values para RabbitMQ
+# =============================================================================
+# Usa o chart bitnami/rabbitmq mas sobrescreve a imagem para a oficial
+# do Docker Hub (rabbitmq:management), evitando o problema de imagens
+# Bitnami removidas do Docker Hub após agosto/setembro 2025.
+#
+# A imagem oficial rabbitmq:management inclui o plugin de management UI
+# e é mantida pela equipe do RabbitMQ no Docker Hub oficial.
+# =============================================================================
+
+# Sobrescreve a imagem Bitnami pela imagem oficial do Docker Hub
+image:
+  registry: docker.io
+  repository: rabbitmq
+  tag: "3.13-management"    # tag estável com management UI incluída
+  pullPolicy: IfNotPresent
+
+# Credenciais
+auth:
+  username: admin
+  password: admin123
+  erlangCookie: "lab-erlang-cookie-secret"
+
+# Recursos
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# Persistência
+persistence:
+  enabled: true
+  storageClass: local-storage
+  size: 2Gi
+
+# Plugins — a imagem management já inclui rabbitmq_management
+# rabbitmq_prometheus é necessário para métricas
+extraPlugins: "rabbitmq_prometheus rabbitmq_shovel rabbitmq_shovel_management"
+
+# Configuração extra
+extraConfiguration: |
+  connection_max = 1000
+  channel_max = 100
+  heartbeat = 60
+
+# Métricas para Prometheus
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: false   # criado separadamente após o Prometheus estar instalado
+
+# Ingress para a UI de gerenciamento (porta 15672)
+ingress:
+  enabled: true
+  ingressClassName: nginx
+  hostname: rabbitmq.lab.local
+  path: /
+
+# Probes ajustadas para a imagem oficial (startup mais lento)
+livenessProbe:
+  enabled: true
+  initialDelaySeconds: 60
+  periodSeconds: 30
+  timeoutSeconds: 20
+  failureThreshold: 6
+
+readinessProbe:
+  enabled: true
+  initialDelaySeconds: 20
+  periodSeconds: 15
+  timeoutSeconds: 10
+  failureThreshold: 3

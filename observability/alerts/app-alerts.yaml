@@ -1,0 +1,263 @@
+# =============================================================================
+# app-alerts.yaml — Regras de alerta do Prometheus para as aplicações
+# =============================================================================
+# PrometheusRule é um CRD do Prometheus Operator que define regras de alerta.
+# O Prometheus Operator carrega estas regras automaticamente no Prometheus.
+#
+# Anatomia de um alerta:
+# - alert: nome do alerta
+# - expr: expressão PromQL que dispara o alerta
+# - for: quanto tempo a condição deve ser verdadeira antes de disparar
+# - labels: labels adicionais (severity, team, etc.)
+# - annotations: informações extras (descrição, runbook, etc.)
+# =============================================================================
+
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: app-alerts
+  namespace: apps
+  labels:
+    # Label necessária para o Prometheus Operator carregar esta regra
+    release: kube-prometheus-stack
+    app: lab-alerts
+spec:
+  groups:
+    # =========================================================================
+    # Alertas de disponibilidade
+    # =========================================================================
+    - name: availability
+      interval: 30s  # Avalia as regras a cada 30 segundos
+      rules:
+
+        # Alerta quando a API está com alta taxa de erros
+        - alert: APIHighErrorRate
+          expr: |
+            sum(rate(http_requests_total{
+              namespace="apps",
+              app="api-node",
+              status_code=~"5.."
+            }[5m]))
+            /
+            sum(rate(http_requests_total{
+              namespace="apps",
+              app="api-node"
+            }[5m]))
+            > 0.05
+          for: 2m
+          labels:
+            severity: critical
+            team: platform
+            service: api-node
+          annotations:
+            summary: "Alta taxa de erros na API Node.js"
+            description: |
+              A API está retornando {{ $value | humanizePercentage }} de erros 5xx
+              nos últimos 5 minutos. Threshold: 5%.
+            runbook: "https://wiki.lab.local/runbooks/api-high-error-rate"
+            dashboard: "http://grafana.lab.local/d/api-node"
+
+        # Alerta quando a API está lenta
+        - alert: APIHighLatency
+          expr: |
+            histogram_quantile(0.95,
+              sum(rate(http_request_duration_seconds_bucket{
+                namespace="apps",
+                app="api-node"
+              }[5m])) by (le)
+            ) > 1.0
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+            service: api-node
+          annotations:
+            summary: "Alta latência na API Node.js"
+            description: |
+              O percentil 95 de latência da API está em {{ $value | humanizeDuration }}.
+              Threshold: 1 segundo.
+
+        # Alerta quando um pod está em CrashLoopBackOff
+        - alert: PodCrashLooping
+          expr: |
+            increase(kube_pod_container_status_restarts_total{
+              namespace="apps"
+            }[15m]) > 3
+          for: 0m  # Dispara imediatamente
+          labels:
+            severity: critical
+            team: platform
+          annotations:
+            summary: "Pod em CrashLoopBackOff"
+            description: |
+              O pod {{ $labels.pod }} no namespace {{ $labels.namespace }}
+              reiniciou {{ $value }} vezes nos últimos 15 minutos.
+            runbook: "https://wiki.lab.local/runbooks/crashloopbackoff"
+
+        # Alerta quando um deployment não tem réplicas disponíveis
+        - alert: DeploymentUnavailable
+          expr: |
+            kube_deployment_status_replicas_available{namespace="apps"} == 0
+          for: 1m
+          labels:
+            severity: critical
+            team: platform
+          annotations:
+            summary: "Deployment sem réplicas disponíveis"
+            description: |
+              O deployment {{ $labels.deployment }} no namespace {{ $labels.namespace }}
+              não tem nenhuma réplica disponível.
+
+    # =========================================================================
+    # Alertas de recursos
+    # =========================================================================
+    - name: resources
+      rules:
+
+        # Alerta quando um pod está próximo do limite de memória
+        - alert: PodMemoryNearLimit
+          expr: |
+            (
+              container_memory_working_set_bytes{namespace="apps", container!=""}
+              /
+              kube_pod_container_resource_limits{namespace="apps", resource="memory", container!=""}
+            ) > 0.85
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "Pod próximo do limite de memória"
+            description: |
+              O container {{ $labels.container }} no pod {{ $labels.pod }}
+              está usando {{ $value | humanizePercentage }} do limite de memória.
+
+        # Alerta quando um pod está sendo throttled por CPU
+        - alert: PodCPUThrottling
+          expr: |
+            sum(increase(container_cpu_cfs_throttled_periods_total{
+              namespace="apps",
+              container!=""
+            }[5m])) by (pod, container)
+            /
+            sum(increase(container_cpu_cfs_periods_total{
+              namespace="apps",
+              container!=""
+            }[5m])) by (pod, container)
+            > 0.25
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "Pod com CPU throttling"
+            description: |
+              O container {{ $labels.container }} no pod {{ $labels.pod }}
+              está sendo throttled {{ $value | humanizePercentage }} do tempo.
+              Considere aumentar o CPU limit.
+
+    # =========================================================================
+    # Alertas de fila RabbitMQ
+    # =========================================================================
+    - name: rabbitmq
+      rules:
+
+        # Alerta quando a fila está crescendo muito
+        - alert: RabbitMQQueueGrowing
+          expr: |
+            rabbitmq_queue_messages{
+              namespace="middleware",
+              queue="tasks"
+            } > 1000
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "Fila RabbitMQ crescendo"
+            description: |
+              A fila 'tasks' tem {{ $value }} mensagens acumuladas.
+              O KEDA deveria estar escalando os workers.
+
+        # Alerta quando mensagens estão sendo rejeitadas
+        - alert: RabbitMQMessagesRejected
+          expr: |
+            rate(rabbitmq_queue_messages_unacked_total{
+              namespace="middleware"
+            }[5m]) > 10
+          for: 2m
+          labels:
+            severity: critical
+            team: platform
+          annotations:
+            summary: "Mensagens sendo rejeitadas no RabbitMQ"
+            description: |
+              {{ $value }} mensagens por segundo estão sendo rejeitadas.
+              Verifique os logs dos workers.
+
+    # =========================================================================
+    # Alertas de banco de dados
+    # =========================================================================
+    - name: database
+      rules:
+
+        # Alerta quando o PostgreSQL está com muitas conexões
+        - alert: PostgreSQLHighConnections
+          expr: |
+            pg_stat_activity_count{namespace="middleware"} > 80
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "PostgreSQL com muitas conexões"
+            description: |
+              O PostgreSQL tem {{ $value }} conexões ativas.
+              Limite configurado: 100.
+
+        # Alerta quando o PostgreSQL está indisponível
+        - alert: PostgreSQLDown
+          expr: |
+            pg_up{namespace="middleware"} == 0
+          for: 1m
+          labels:
+            severity: critical
+            team: platform
+          annotations:
+            summary: "PostgreSQL indisponível"
+            description: "O PostgreSQL não está respondendo."
+
+    # =========================================================================
+    # Alertas de SLO (Service Level Objectives)
+    # =========================================================================
+    - name: slo
+      rules:
+
+        # SLO: 99.9% de disponibilidade (máximo 43 minutos de downtime/mês)
+        # Alerta quando o error budget está sendo consumido rápido demais
+        - alert: SLOErrorBudgetBurning
+          expr: |
+            (
+              1 - (
+                sum(rate(http_requests_total{
+                  namespace="apps",
+                  app="api-node",
+                  status_code!~"5.."
+                }[1h]))
+                /
+                sum(rate(http_requests_total{
+                  namespace="apps",
+                  app="api-node"
+                }[1h]))
+              )
+            ) > (1 - 0.999) * 14.4
+          for: 5m
+          labels:
+            severity: critical
+            team: platform
+          annotations:
+            summary: "SLO Error Budget sendo consumido rapidamente"
+            description: |
+              O error budget do SLO de 99.9% está sendo consumido
+              14.4x mais rápido que o esperado.
+              Taxa de erro atual: {{ $value | humanizePercentage }}.
